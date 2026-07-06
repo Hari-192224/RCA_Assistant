@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AI-Powered RCA Assistant</title>
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #f7f6f1; }
+  body { font-family: 'Segoe UI', system-ui, sans-serif; }
+  .spin { animation: spin 1s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  textarea::placeholder, input::placeholder { color: #b4b2a9; }
+  select, input, textarea { font-family: inherit; }
+</style>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel">
+const { useState } = React;
+
+const ICONS = {
+  activity: (<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>),
+  search: (<React.Fragment><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></React.Fragment>),
+  rotate: (<React.Fragment><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></React.Fragment>),
+  alert: (<React.Fragment><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></React.Fragment>),
+  chevronDown: (<path d="m6 9 6 6 6-6"/>),
+  chevronUp: (<path d="m18 15-6-6-6 6"/>),
+  wrench: (<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>),
+  loader: (<path d="M21 12a9 9 0 1 1-6.219-8.56"/>),
+  check: (<React.Fragment><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></React.Fragment>),
+};
+function Ico({ name, size = 16, color = "currentColor", className, style }) {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24"
+      fill="none" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+      className={className} style={style}>{ICONS[name]}</svg>
+  );
+}
+
+/* ---- client-side RCA generator (stands in for the live AI model on a static host) ---- */
+const CAUSE_LIBRARY = [
+  { kw: ["timeout", "slow", "latency", "hang", "unrespons"], cause: "Downstream service timeout / slow dependency", likelihood: "High",
+    reason: "The symptoms point to a call waiting on a slow or unresponsive downstream system, which is a frequent cause of timeouts in {system}.",
+    diag: ["Check response times of dependent APIs/databases during the incident window", "Review connection-pool and timeout settings", "Correlate the failure timestamps with any dependency alerts"],
+    fix: ["Increase or tune the timeout and retry policy", "Add circuit-breaker / fallback handling", "Escalate to the owning team if the dependency itself is degraded"] },
+  { kw: ["null", "exception", "nullpointer", "npe", "stack", "error 500", "500"], cause: "Unhandled exception in application code", likelihood: "High",
+    reason: "The error signature suggests an unhandled exception (e.g. a null value or bad input) surfacing in {system} rather than an infrastructure fault.",
+    diag: ["Pull the full stack trace from application logs at the failure time", "Identify the exact method/line and the input that triggered it", "Check whether a recent code change touched that path"],
+    fix: ["Add a guard clause / input validation for the failing case", "Deploy a hotfix and add a regression unit test", "Backfill or correct any bad data that triggered it"] },
+  { kw: ["deploy", "release", "change", "rollout", "version", "config"], cause: "Recent deployment or configuration change", likelihood: "High",
+    reason: "The timing indicates the issue began after a deployment or config change to {system} — the most common trigger for sudden incidents.",
+    diag: ["Compare incident start time against the last release / change record", "Diff the current config against the last known-good version", "Check the change/CI-CD pipeline history"],
+    fix: ["Roll back to the previous stable release or config", "If rollback isn't possible, apply a targeted forward fix", "Add the change to post-incident review to prevent recurrence"] },
+  { kw: ["memory", "oom", "heap", "leak", "cpu", "resource"], cause: "Resource exhaustion (memory / CPU)", likelihood: "Medium",
+    reason: "Signs of resource pressure suggest {system} may be hitting memory or CPU limits, degrading or crashing the service.",
+    diag: ["Review memory/CPU utilisation graphs around the incident", "Check for OutOfMemory or GC-thrash entries in logs", "Look for a slow leak trend over the preceding hours/days"],
+    fix: ["Restart the affected instance to restore service", "Increase resource limits or scale out", "Profile and fix the leak if the trend is recurring"] },
+  { kw: ["connection", "network", "refused", "unreachable", "socket", "dns"], cause: "Network / connectivity failure", likelihood: "Medium",
+    reason: "Connection-related symptoms indicate {system} may be failing to reach a required host, port, or endpoint.",
+    diag: ["Test connectivity to the target host/port from the affected node", "Check firewall, security-group, and DNS resolution", "Look for correlated network or infra maintenance events"],
+    fix: ["Restore the network path / open the required port", "Fail over to a healthy region or node", "Coordinate with the network/infra team if it's a platform issue"] },
+  { kw: ["permission", "access", "denied", "auth", "token", "credential", "certificate", "ssl", "expired"], cause: "Expired credential / permission issue", likelihood: "Medium",
+    reason: "Access-denied or auth symptoms suggest an expired token, certificate, or a permissions change affecting {system}.",
+    diag: ["Check expiry dates of certificates, tokens, and service-account credentials", "Review recent IAM / role / ACL changes", "Confirm the service account still has the required access"],
+    fix: ["Rotate or renew the expired credential/certificate", "Restore the required permissions on the account", "Add expiry monitoring to prevent a repeat"] },
+  { kw: ["batch", "job", "schedule", "cron", "nightly", "etl"], cause: "Failed or delayed scheduled job", likelihood: "Medium",
+    reason: "The link to a batch/scheduled run suggests a job in {system} failed, ran late, or produced bad output that cascaded downstream.",
+    diag: ["Check the job scheduler for failed/skipped runs in the window", "Review the job's own logs and exit codes", "Verify upstream inputs the job depends on were available"],
+    fix: ["Re-run the failed job after clearing the blocker", "Add alerting on job failure and duration", "Make the job idempotent so re-runs are safe"] },
+  { kw: ["database", "db", "query", "deadlock", "lock", "sql"], cause: "Database contention or query failure", likelihood: "Medium",
+    reason: "Database-related symptoms point to slow queries, locking, or contention affecting {system}.",
+    diag: ["Check for long-running queries, locks, or deadlocks during the window", "Review DB CPU, connections, and slow-query logs", "Confirm no schema/index change preceded the issue"],
+    fix: ["Kill the blocking query and free the lock", "Add or tune the relevant index", "Optimise the query or add appropriate caching"] },
+];
+const GENERIC_FILLERS = [
+  { cause: "Recent environmental or config drift", likelihood: "Low",
+    reason: "If no direct cause is confirmed, undocumented environmental drift in {system} (config, capacity, or dependency versions) is a common background factor.",
+    diag: ["Compare the current environment against the last known-good baseline", "Check for silent auto-updates or infra changes", "Review any manual changes made recently"],
+    fix: ["Realign the environment to the documented baseline", "Document and version-control the configuration", "Add drift detection to monitoring"] },
+];
+
+function generateRCA(form) {
+  const text = `${form.title} ${form.symptoms} ${form.system} ${form.history}`.toLowerCase();
+  const sys = form.system.trim() || "the affected system";
+  let matched = CAUSE_LIBRARY.filter((c) => c.kw.some((k) => text.includes(k)));
+  const order = { High: 0, Medium: 1, Low: 2 };
+  matched.sort((a, b) => order[a.likelihood] - order[b.likelihood]);
+  let chosen = matched.slice(0, 3);
+  if (chosen.length < 2) {
+    // ensure at least a couple of solid causes even for sparse input
+    const defaults = [CAUSE_LIBRARY[2], CAUSE_LIBRARY[0]].filter((d) => !chosen.includes(d));
+    chosen = chosen.concat(defaults).slice(0, 3);
+  }
+  if (chosen.length < 3) chosen = chosen.concat(GENERIC_FILLERS).slice(0, 3);
+
+  const root_causes = chosen.map((c) => ({
+    cause: c.cause,
+    likelihood: c.likelihood,
+    reasoning: c.reason.replace("{system}", sys),
+    diagnostic_steps: c.diag,
+    resolution: c.fix,
+  }));
+
+  const symptomBit = form.symptoms.trim()
+    ? `reported symptoms ("${form.symptoms.trim().slice(0, 80)}${form.symptoms.trim().length > 80 ? "…" : ""}")`
+    : "the described behaviour";
+  const summary = `Based on the ${symptomBit} affecting ${sys}, the most likely cause is "${root_causes[0].cause.toLowerCase()}". ${root_causes.length} probable causes are ranked below with steps to confirm and resolve each.`;
+  const next_immediate_action = root_causes[0].diagnostic_steps[0] + " — this quickly confirms or rules out the top suspected cause.";
+  return { summary, root_causes, next_immediate_action };
+}
+
+function App() {
+  const [form, setForm] = useState({ title: "", system: "", symptoms: "", started: "", severity: "P3 - Medium", history: "" });
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [result, setResult] = useState(null);
+  const [expanded, setExpanded] = useState(0);
+  const severities = ["P1 - Critical", "P2 - High", "P3 - Medium", "P4 - Low"];
+  const update = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+
+  const analyze = () => {
+    if (!form.title.trim() && !form.symptoms.trim()) { setError("Please describe the incident or its symptoms."); return; }
+    setError(""); setLoading(true); setResult(null);
+    setTimeout(() => { setResult(generateRCA(form)); setExpanded(0); setLoading(false); }, 900);
+  };
+  const reset = () => { setForm({ title: "", system: "", symptoms: "", started: "", severity: "P3 - Medium", history: "" }); setResult(null); setError(""); };
+
+  const likelihoodColor = (l) => {
+    if (l === "High") return { bg: "#fdecec", fg: "#a32d2d", dot: "#e24b4a" };
+    if (l === "Medium") return { bg: "#faeeda", fg: "#854f0b", dot: "#ef9f27" };
+    return { bg: "#eaf3de", fg: "#3b6d11", dot: "#639922" };
+  };
+  const field = { width: "100%", padding: "10px 12px", fontSize: "14px", border: "1px solid #d8d5cc", borderRadius: "8px", background: "#fff", color: "#1c1c1a", outline: "none", boxSizing: "border-box" };
+  const label = { fontSize: "12px", fontWeight: 600, color: "#5f5e5a", marginBottom: "6px", display: "block", letterSpacing: "0.02em" };
+
+  return (
+    <div style={{ background: "#f7f6f1", minHeight: "100vh", padding: "24px", color: "#1c1c1a" }}>
+      <div style={{ maxWidth: "860px", margin: "0 auto" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "12px", marginBottom: "4px" }}>
+          <div style={{ background: "#173404", borderRadius: "10px", width: "42px", height: "42px", display: "flex", alignItems: "center", justifyContent: "center" }}>
+            <Ico name="activity" size={22} color="#c0dd97" />
+          </div>
+          <div>
+            <h1 style={{ fontSize: "22px", fontWeight: 700, margin: 0 }}>RCA Assistant</h1>
+            <p style={{ fontSize: "13px", color: "#5f5e5a", margin: 0 }}>AI-powered root cause analysis for application & system incidents</p>
+          </div>
+        </div>
+
+        <div style={{ background: "#fff", border: "1px solid #e5e2d8", borderRadius: "14px", padding: "20px", marginTop: "20px" }}>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "14px" }}>
+            <div style={{ gridColumn: "1 / -1" }}>
+              <label style={label}>Incident title</label>
+              <input style={field} value={form.title} onChange={(e) => update("title", e.target.value)} placeholder="e.g. Warehouse order-sync service failing intermittently" />
+            </div>
+            <div>
+              <label style={label}>Affected system / application</label>
+              <input style={field} value={form.system} onChange={(e) => update("system", e.target.value)} placeholder="e.g. SAP EWM integration layer" />
+            </div>
+            <div>
+              <label style={label}>When did it start?</label>
+              <input style={field} value={form.started} onChange={(e) => update("started", e.target.value)} placeholder="e.g. Today 02:15 AM, after nightly batch" />
+            </div>
+            <div style={{ gridColumn: "1 / -1" }}>
+              <label style={label}>Symptoms / error messages / logs</label>
+              <textarea style={{ ...field, minHeight: "90px", resize: "vertical" }} value={form.symptoms} onChange={(e) => update("symptoms", e.target.value)} placeholder="Paste the error, alert text, or describe what users are seeing..." />
+            </div>
+            <div>
+              <label style={label}>Severity</label>
+              <select style={field} value={form.severity} onChange={(e) => update("severity", e.target.value)}>
+                {severities.map((s) => <option key={s} value={s}>{s}</option>)}
+              </select>
+            </div>
+            <div>
+              <label style={label}>Similar past incidents (optional)</label>
+              <input style={field} value={form.history} onChange={(e) => update("history", e.target.value)} placeholder="e.g. Same error last month after a deploy" />
+            </div>
+          </div>
+
+          <div style={{ display: "flex", gap: "10px", marginTop: "18px", alignItems: "center" }}>
+            <button onClick={analyze} disabled={loading} style={{ background: loading ? "#5f6e2a" : "#27500a", color: "#fff", border: "none", borderRadius: "9px", padding: "11px 22px", fontSize: "14px", fontWeight: 600, cursor: loading ? "default" : "pointer", display: "flex", alignItems: "center", gap: "8px" }}>
+              {loading ? <Ico name="loader" size={16} className="spin" /> : <Ico name="search" size={16} />}
+              {loading ? "Analyzing incident..." : "Analyze root cause"}
+            </button>
+            <button onClick={reset} style={{ background: "transparent", color: "#5f5e5a", border: "1px solid #d8d5cc", borderRadius: "9px", padding: "11px 16px", fontSize: "14px", cursor: "pointer", display: "flex", alignItems: "center", gap: "6px" }}>
+              <Ico name="rotate" size={15} /> Reset
+            </button>
+          </div>
+          {error && <p style={{ color: "#a32d2d", fontSize: "13px", marginTop: "12px", marginBottom: 0 }}>{error}</p>}
+        </div>
+
+        {result && (
+          <div style={{ marginTop: "20px" }}>
+            <div style={{ background: "#eef4e6", border: "1px solid #c0dd97", borderRadius: "12px", padding: "16px 18px", marginBottom: "16px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "6px" }}>
+                <Ico name="activity" size={16} color="#27500a" />
+                <span style={{ fontSize: "12px", fontWeight: 700, color: "#27500a", textTransform: "uppercase", letterSpacing: "0.05em" }}>Analysis summary</span>
+              </div>
+              <p style={{ fontSize: "14px", lineHeight: 1.6, margin: 0, color: "#27340a" }}>{result.summary}</p>
+            </div>
+
+            <div style={{ background: "#e6f1fb", border: "1px solid #85b7eb", borderRadius: "12px", padding: "14px 18px", marginBottom: "18px", display: "flex", gap: "10px", alignItems: "flex-start" }}>
+              <Ico name="alert" size={18} color="#185fa5" style={{ flexShrink: 0, marginTop: "1px" }} />
+              <div>
+                <div style={{ fontSize: "12px", fontWeight: 700, color: "#0c447c", marginBottom: "2px" }}>DO THIS FIRST</div>
+                <p style={{ fontSize: "14px", lineHeight: 1.5, margin: 0, color: "#042c53" }}>{result.next_immediate_action}</p>
+              </div>
+            </div>
+
+            <h2 style={{ fontSize: "15px", fontWeight: 700, margin: "0 0 12px", color: "#1c1c1a" }}>Probable root causes</h2>
+            {result.root_causes.map((rc, i) => {
+              const c = likelihoodColor(rc.likelihood);
+              const open = expanded === i;
+              return (
+                <div key={i} style={{ background: "#fff", border: "1px solid #e5e2d8", borderRadius: "12px", marginBottom: "10px", overflow: "hidden" }}>
+                  <div onClick={() => setExpanded(open ? -1 : i)} style={{ padding: "14px 16px", cursor: "pointer", display: "flex", alignItems: "center", gap: "12px" }}>
+                    <span style={{ background: "#f1efe8", color: "#5f5e5a", width: "24px", height: "24px", borderRadius: "6px", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "13px", fontWeight: 700, flexShrink: 0 }}>{i + 1}</span>
+                    <span style={{ fontSize: "14px", fontWeight: 600, flex: 1 }}>{rc.cause}</span>
+                    <span style={{ background: c.bg, color: c.fg, fontSize: "11px", fontWeight: 700, padding: "3px 10px", borderRadius: "20px", display: "flex", alignItems: "center", gap: "5px" }}>
+                      <span style={{ width: "7px", height: "7px", borderRadius: "50%", background: c.dot }} /> {rc.likelihood}
+                    </span>
+                    <Ico name={open ? "chevronUp" : "chevronDown"} size={18} color="#888780" />
+                  </div>
+                  {open && (
+                    <div style={{ padding: "0 16px 16px 52px", borderTop: "1px solid #f1efe8" }}>
+                      <p style={{ fontSize: "13px", lineHeight: 1.6, color: "#444441", margin: "12px 0 14px" }}>{rc.reasoning}</p>
+                      <div style={{ marginBottom: "12px" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "6px" }}>
+                          <Ico name="search" size={14} color="#534ab7" />
+                          <span style={{ fontSize: "12px", fontWeight: 700, color: "#534ab7" }}>How to confirm</span>
+                        </div>
+                        <ul style={{ margin: 0, paddingLeft: "18px" }}>
+                          {rc.diagnostic_steps.map((s, j) => <li key={j} style={{ fontSize: "13px", lineHeight: 1.6, color: "#444441" }}>{s}</li>)}
+                        </ul>
+                      </div>
+                      <div>
+                        <div style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "6px" }}>
+                          <Ico name="wrench" size={14} color="#0f6e56" />
+                          <span style={{ fontSize: "12px", fontWeight: 700, color: "#0f6e56" }}>Recommended fix</span>
+                        </div>
+                        <ul style={{ margin: 0, paddingLeft: "18px" }}>
+                          {rc.resolution.map((s, j) => <li key={j} style={{ fontSize: "13px", lineHeight: 1.6, color: "#444441" }}>{s}</li>)}
+                        </ul>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+            <p style={{ fontSize: "11px", color: "#888780", textAlign: "center", marginTop: "16px" }}>
+              AI-generated suggestions — always validate against your runbooks before acting on production systems.
+            </p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>
